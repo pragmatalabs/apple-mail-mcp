@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Path guard: `/System/Volumes/Data/...` and `/.vol/...` paths no longer bypass
+  the denylists. More secrets (dotenv variants, private keys, shell history,
+  mail and chat stores) and more code locations (apps, Homebrew, agent, hook
+  and editor config, the server itself) are refused.
+- `inbox_dashboard` no longer loads a script from a CDN. The package it named
+  does not exist on npm. The page now has a Content-Security-Policy.
+- HTML exports escape the subject, sender and body, which were written raw.
+- `export_emails` rejects unknown `format` values, which became part of the path.
+- `|||` in a subject can no longer forge the sender or message id in
+  `list_inbox_emails`, `get_needs_response` and `inbox_dashboard`.
+- HTML compose, reply and forward stop with an error when Mail is not in front,
+  instead of typing into another app or sending an empty message.
+- `fastmcp` 3.1.0 -> 3.4.10 (PYSEC-2026-2475, PYSEC-2026-2476,
+  GHSA-7xgj-8392-5q4r). `requirements.txt` is now a hashed lock; GitHub Actions
+  are pinned to commits.
+- The plugin runs the bundled server code instead of the PyPI package.
+
+### Changed
+- **Breaking:** `compose_email`, `reply_to_email` and `forward_email` save a
+  draft by default. Pass `mode="send"` to send.
+- **Breaking:** `save_email_attachment` and `create_rich_email_draft` refuse to
+  replace an existing file without `overwrite=True`. Exports pick a new name.
+  `output_path` must end in `.eml`.
+- `manage_drafts` refuses to send or delete by subject when several drafts match.
+- `inbox_dashboard` is view-only. Its buttons reported success but did nothing.
+
+### Added
+- `reply_to_email` takes `message_id`.
+
+### Fixed
+- `reply_to_email` left the reply text in temp files when an attachment was refused.
+- HTML compose lost the user's clipboard when it failed, for example when macOS
+  refused keystrokes. It now restores copied text and explains the permission.
+- `start_mcp.sh` kept a broken environment after a failed install, and kept old
+  dependencies after an update.
+
 ## [3.4.0] - 2026-12-02
 
 Prepares the plugin for the Claude plugin directory. Also includes reply drafts that no longer close the frontmost Mail window, windowless, id-addressed drafts, forward draft/open modes, faster bounded `body_text` search, trash by message id and Codex setup docs.

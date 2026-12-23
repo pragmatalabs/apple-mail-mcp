@@ -11,7 +11,7 @@ except a hardened denylist of genuinely dangerous targets:
 - Writes: shell startup and auth files (any dotfile or dot-folder directly in
   ``$HOME``, e.g. ``~/.zshrc``, ``~/.ssh``, ``~/.gitconfig``, ``~/.config``),
   ``~/bin``, ``.git/hooks``, ``.git/config`` and ``.envrc`` anywhere, macOS
-  autostart and persistence locations (``~/Library/LaunchAgents``,
+  apps, autostart and persistence locations (``~/Library/LaunchAgents``,
   ``/Library/LaunchDaemons``, ``~/Library/Application Support``,
   ``~/Library/Preferences``, ...) and directories on ``PATH`` such as
   ``/usr/local/bin``.
@@ -24,11 +24,13 @@ Opt-in restriction: set ``APPLE_MAIL_MCP_WRITE_DIRS`` and/or
 ``--write-dir`` / ``--attach-dir`` on the command line, to turn that side into
 an allowlist of only those folders. The denylist still applies inside them.
 
-Paths are resolved with ``realpath`` (so ``..`` and symlinks cannot escape)
+Paths are resolved with ``realpath`` (so ``..`` and symlinks cannot escape),
+rewritten when they go through the ``/System/Volumes/Data`` alias,
 and compared case-insensitively, because APFS is case-insensitive by default.
 """
 
 import os
+import sys
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 WRITE_DIRS_ENV = "APPLE_MAIL_MCP_WRITE_DIRS"
@@ -48,6 +50,8 @@ _CACHE_SUBDIR = ("Library", "Caches", "apple-mail-mcp")
 # Relative to $HOME.
 _DENIED_WRITE_HOME = (
     ("bin",),
+    ("Applications",),
+    ("Library", "Python"),
     ("Library", "LaunchAgents"),
     ("Library", "LaunchDaemons"),
     ("Library", "StartupItems"),
@@ -66,8 +70,11 @@ _DENIED_WRITE_HOME = (
     ("Library", "Spotlight"),
 )
 
-# Absolute system locations (autostart, config, PATH dirs).
+# Absolute system locations (autostart, config, apps, PATH and library dirs).
 _DENIED_WRITE_ABS = (
+    "/Applications",
+    "/Library/Frameworks",
+    "/Library/Python",
     "/Library/LaunchAgents",
     "/Library/LaunchDaemons",
     "/Library/StartupItems",
@@ -76,14 +83,18 @@ _DENIED_WRITE_ABS = (
     "/Library/Scripts",
     "/etc",
     "/private/etc",
-    "/usr/local/bin",
-    "/usr/local/sbin",
-    "/opt/homebrew/bin",
-    "/opt/homebrew/sbin",
+    "/usr/local",
+    "/opt/homebrew",
 )
 
 # Basenames rejected anywhere (direnv runs .envrc on cd).
-_DENIED_WRITE_NAMES = (".envrc",)
+_DENIED_WRITE_NAMES = (".envrc", ".mcp.json")
+
+# Project folders whose contents tools execute, rejected anywhere.
+_DENIED_WRITE_DIRS = (".claude", ".cursor", ".husky")
+
+# Editor config that can launch programs when a folder is opened.
+_DENIED_VSCODE_NAMES = ("tasks.json", "settings.json", "launch.json", "mcp.json")
 
 # --- Attachment (read) denylist ------------------------------------------
 # Relative to $HOME.
@@ -101,7 +112,28 @@ _DENIED_READ_HOME = (
     (".password-store",),
     (".config", "gh"),
     (".config", "gcloud"),
+    (".config", "op"),
+    (".config", "hub"),
     (".claude", ".credentials.json"),
+    (".claude.json",),
+    (".codex", "auth.json"),
+    (".cargo", "credentials"),
+    (".cargo", "credentials.toml"),
+    (".gem", "credentials"),
+    (".m2", "settings.xml"),
+    (".terraform.d",),
+    (".vault-token",),
+    (".pgpass",),
+    (".my.cnf",),
+    (".zsh_history",),
+    (".zsh_sessions",),
+    (".bash_history",),
+    (".python_history",),
+    (".psql_history",),
+    (".mysql_history",),
+    (".node_repl_history",),
+    ("Library", "Mail"),
+    ("Library", "Messages"),
     ("Library", "Keychains"),
     ("Library", "Cookies"),
     ("Library", "Safari"),
@@ -113,12 +145,24 @@ _DENIED_READ_HOME = (
     ("Library", "Application Support", "Vivaldi"),
     ("Library", "Application Support", "Firefox"),
     ("Library", "Application Support", "1Password"),
+    ("Library", "Application Support", "com.apple.TCC"),
+    ("Library", "Application Support", "Claude"),
+    ("Library", "Application Support", "Slack"),
+    ("Library", "Application Support", "discord"),
+    ("Library", "Application Support", "Signal"),
     ("Library", "Group Containers", "2BUA8C4S2C.com.1password"),
     ("Library", "Containers", "com.apple.Safari"),
 )
 
-# Basenames rejected anywhere (dotenv secrets).
-_DENIED_READ_NAMES = (".env",)
+# Private keys and key stores rejected anywhere. ".key" is left out: it is
+# also the Keynote extension.
+_DENIED_READ_NAMES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+_DENIED_READ_SUFFIXES = (
+    ".pem", ".p12", ".pfx", ".ppk", ".kdbx", ".keychain", ".keychain-db",
+)
+
+# Dotenv files (.env, .env.local, ...) are secrets; these are templates.
+_DOTENV_TEMPLATES = (".env.example", ".env.sample", ".env.template")
 
 # Directories added with --write-dir / --attach-dir (see configure()).
 _cli_write_dirs: List[str] = []
@@ -136,8 +180,60 @@ def _home() -> str:
     return os.path.realpath(os.path.expanduser("~"))
 
 
+# macOS exposes the data volume a second time under this mount point, and
+# realpath() keeps the alias, so /System/Volumes/Data/Users/me/.ssh would not
+# look like ~/.ssh.
+_DATA_VOLUME = "/System/Volumes/Data"
+
+# /.vol/<device>/<inode> names any file without its path; /dev holds
+# descriptors and devices. Neither can be matched against a list of names.
+_OPAQUE_ROOTS = ("/.vol", "/dev")
+
+
+def _canonical(path: str) -> str:
+    """Rewrite other names for the data volume and $HOME to the usual one."""
+    rel = _relative_parts(path, _DATA_VOLUME)
+    if rel is not None:
+        path = os.sep + os.sep.join(rel)
+
+    home = _home()
+    if _relative_parts(path, home) is not None:
+        return path
+    try:
+        home_stat = os.stat(home)
+    except OSError:
+        return path
+    parts = _split(path)
+    for i in range(len(parts), 0, -1):
+        try:
+            found = os.stat(os.sep + os.sep.join(parts[:i]))
+        except OSError:
+            continue
+        if os.path.samestat(found, home_stat):
+            return os.path.join(home, *parts[i:])
+    return path
+
+
 def _resolve(path: str) -> str:
-    return os.path.realpath(os.path.expanduser(path.strip()))
+    return _canonical(os.path.realpath(os.path.expanduser(path.strip())))
+
+
+def _opaque_error(path: str) -> Optional[str]:
+    raw = os.path.normpath(os.path.abspath(os.path.expanduser(path.strip())))
+    if _under_any(raw, _OPAQUE_ROOTS) or _under_any(_resolve(path), _OPAQUE_ROOTS):
+        return "Error: Device and inode paths are not allowed. Use the file's normal path."
+    if "..namedfork" in raw.casefold():
+        return "Error: Named-fork paths are not allowed. Use the file's normal path."
+    return None
+
+
+def _server_dirs() -> List[str]:
+    """This server's own code and Python environment."""
+    package = os.path.dirname(os.path.realpath(__file__))
+    dirs = [package, os.path.realpath(sys.prefix)]
+    if os.path.exists(os.path.join(os.path.dirname(package), "start_mcp.sh")):
+        dirs.append(os.path.dirname(package))
+    return [_canonical(d) for d in dirs]
 
 
 def _split(path: str) -> List[str]:
@@ -202,9 +298,14 @@ def _is_denied_write(resolved: str) -> Optional[str]:
     parts = _split(resolved)
     folded = [p.casefold() for p in parts]
 
-    for i, part in enumerate(folded[:-1]):
-        if part == ".git" and folded[i + 1] in ("hooks", "config"):
+    if ".git" in folded:
+        inside = folded[folded.index(".git") + 1:]
+        if "hooks" in inside or "config" in inside:
             return "git hooks and git config run code"
+    if any(part in _DENIED_WRITE_DIRS for part in folded):
+        return "agent and hook config folders run code"
+    if len(folded) > 1 and folded[-2] == ".vscode" and folded[-1] in _DENIED_VSCODE_NAMES:
+        return "editor config files run code"
     if folded and folded[-1] in _DENIED_WRITE_NAMES:
         return f"{parts[-1]} files run code"
 
@@ -215,16 +316,24 @@ def _is_denied_write(resolved: str) -> Optional[str]:
     if _under_any(resolved, _home_roots(home, _DENIED_WRITE_HOME)):
         return "autostart, app-config and PATH folders"
     if _under_any(resolved, _with_resolved(_DENIED_WRITE_ABS)):
-        return "system autostart, config and PATH folders"
+        return "system autostart, config, application and PATH folders"
+    if _under_any(resolved, _server_dirs()):
+        return "this server's own code"
     return None
 
 
 def _is_denied_read(resolved: str) -> Optional[str]:
     """Reason ``resolved`` is a secret that must not be attached, or None."""
-    if os.path.basename(resolved).casefold() in _DENIED_READ_NAMES:
+    name = os.path.basename(resolved).casefold()
+    if (name == ".env" or name.startswith(".env.")) and name not in _DOTENV_TEMPLATES:
         return ".env secrets files"
+    if name in _DENIED_READ_NAMES or name.endswith(_DENIED_READ_SUFFIXES):
+        return "private keys and key stores"
     if _under_any(resolved, _home_roots(_home(), _DENIED_READ_HOME)):
-        return "SSH/GPG keys, cloud and git credentials, keychains and browser profiles"
+        return (
+            "SSH/GPG keys, cloud and git credentials, shell history, mail and "
+            "chat stores, keychains and browser profiles"
+        )
     return None
 
 
@@ -242,12 +351,17 @@ def validate_write_path(path: str) -> Tuple[Optional[str], Optional[str]]:
     """
     if not path or not path.strip():
         return None, "Error: A destination path is required."
+    opaque = _opaque_error(path)
+    if opaque:
+        return None, opaque
 
     resolved = _resolve(path)
     # Check the path as given as well as where it resolves to: a symlink that
     # sits in a protected folder (e.g. /opt/homebrew/bin/python3) points
     # outside it, but writing through it still replaces what it runs.
-    requested = os.path.normpath(os.path.abspath(os.path.expanduser(path.strip())))
+    requested = _canonical(
+        os.path.normpath(os.path.abspath(os.path.expanduser(path.strip())))
+    )
     reason = _is_denied_write(requested) or _is_denied_write(resolved)
     if reason:
         return None, (
@@ -264,6 +378,23 @@ def validate_write_path(path: str) -> Tuple[Optional[str], Optional[str]]:
     return resolved, None
 
 
+def validate_new_file_path(
+    path: str, overwrite: bool = False
+) -> Tuple[Optional[str], Optional[str]]:
+    """validate_write_path, plus: never replace a file unless asked to."""
+    resolved, error = validate_write_path(path)
+    if error:
+        return None, error
+    if os.path.isdir(resolved):
+        return None, f"Error: Destination is a folder; include a file name. Got: {resolved}"
+    if os.path.lexists(resolved) and not overwrite:
+        return None, (
+            f"Error: File already exists: {resolved}. "
+            "Choose another name, or set overwrite=True to replace it."
+        )
+    return resolved, None
+
+
 def validate_read_path(path: str) -> Tuple[Optional[str], Optional[str]]:
     """Validate a file to be attached to an outgoing email.
 
@@ -272,6 +403,9 @@ def validate_read_path(path: str) -> Tuple[Optional[str], Optional[str]]:
     """
     if not path or not path.strip():
         return None, "Error: A file path is required."
+    opaque = _opaque_error(path)
+    if opaque:
+        return None, opaque
 
     resolved = _resolve(path)
     reason = _is_denied_read(resolved)

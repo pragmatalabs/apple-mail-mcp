@@ -48,7 +48,7 @@ class ComposeToolTests(unittest.TestCase):
             self.assertIn("Subject: Weekly Update", payload)
             self.assertIn("Opened in Mail: yes", result)
             mock_run.assert_called_once_with(
-                ["open", "-a", "Mail", str(output_path)], check=True
+                ["/usr/bin/open", "-a", "Mail", str(output_path)], check=True
             )
 
     def test_create_rich_email_draft_allows_partial_details(self):
@@ -546,7 +546,7 @@ class ReplyToEmailMailboxTests(unittest.TestCase):
     def test_default_still_resolves_localized_inbox(self):
         script = self._render()
         self.assertIn('"Posteingang"', script)
-        self.assertIn("set inboxMessages to every message of inboxMailbox", script)
+        self.assertIn("in (every message of inboxMailbox)", script)
 
     def test_nested_mailbox_is_resolved_from_the_account(self):
         script = self._render(mailbox="ASF/Projects/Magpie/Private")
@@ -559,7 +559,7 @@ class ReplyToEmailMailboxTests(unittest.TestCase):
         self.assertNotIn('"Posteingang"', script)
         self.assertLess(
             script.index('mailbox "Private" of mailbox "Magpie"'),
-            script.index("set inboxMessages to every message of inboxMailbox"),
+            script.index("in (every message of inboxMailbox)"),
         )
 
     def test_mailbox_name_is_escaped(self):
@@ -914,6 +914,7 @@ class HtmlBodyNoDuplicatePasteTests(unittest.TestCase):
                 subject_keyword="test",
                 to="x@example.com",
                 message="A note before the forward",
+                mode="send",
             )
         return captured["input"].decode("utf-8")
 
@@ -1029,6 +1030,7 @@ class ClipboardRestoreTests(unittest.TestCase):
             compose_tools.forward_email,
             to="x@example.com",
             message="A note",
+            mode="send",
         )
         error_block = script[script.index("on error errMsg"):]
         self.assertLess(
@@ -1195,6 +1197,7 @@ class ReadOnlyModeTests(unittest.TestCase):
                         subject_keyword="Invoice",
                         to="someone@example.com",
                         message=message,
+                        mode="send",
                     )
 
                 mock_run.assert_not_called()
@@ -1610,7 +1613,7 @@ class ComposeFontStyleTests(unittest.TestCase):
 
         def fake_run(args, input=None, **kwargs):
             script = input.decode("utf-8")
-            match = re.search(r"cat '([^']+\.html)'", script)
+            match = re.search(r'cat " & quoted form of "([^"]+\.html)"', script)
             self.assertIsNotNone(match, "script does not read an HTML temp file")
             with open(match.group(1), encoding="utf-8") as fh:
                 captured.append(fh.read())
@@ -1636,7 +1639,8 @@ class ComposeFontStyleTests(unittest.TestCase):
     def test_forward_html_carries_font_style(self):
         html = self._capture_pasted_html(
             lambda: compose_tools.forward_email(
-                "Work", "test", "to@example.com", message="FYI below"
+                "Work", "test", "to@example.com", message="FYI below",
+                mode="send",
             )
         )
         self.assertIn(f'style="{compose_tools._COMPOSE_FONT_STYLE}"', html)

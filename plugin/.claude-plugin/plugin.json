@@ -12,8 +12,14 @@
   "keywords": ["email", "apple-mail", "macos", "mcp", "productivity"],
   "mcpServers": {
     "apple-mail": {
-      "command": "uvx",
-      "args": ["mcp-apple-mail==3.4.0"]
+      "command": "uv",
+      "args": [
+        "run",
+        "--no-project",
+        "--python", ">=3.10",
+        "--with-requirements", "${CLAUDE_PLUGIN_ROOT}/requirements.txt",
+        "${CLAUDE_PLUGIN_ROOT}/apple_mail_mcp.py"
+      ]
     }
   }
 }

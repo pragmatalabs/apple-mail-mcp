@@ -119,15 +119,17 @@ Add `-g` to install the skill globally, or `-a <agent>` to target a specific age
 <summary><strong>Manual setup</strong></summary>
 
 ```bash
-git clone https://github.com/patrickfreyer/apple-mail-mcp.git
+git clone https://github.com/pragmatalabs/apple-mail-mcp.git
 cd apple-mail-mcp/plugin
 python3 -m venv venv
-venv/bin/pip install -r requirements.txt
+venv/bin/pip install --require-hashes -r requirements.txt
 
 claude mcp add apple-mail -- /bin/bash $(pwd)/start_mcp.sh
 ```
 
 </details>
+
+> **This fork:** `uvx mcp-apple-mail` and the PyPI/Releases links above install the upstream project, not this hardened code. To run this fork, use the manual setup.
 
 ## Tools (28)
 
@@ -157,9 +159,9 @@ claude mcp add apple-mail -- /bin/bash $(pwd)/start_mcp.sh
 ### Composition
 | Tool | Description |
 |------|-------------|
-| `compose_email` | Send new emails (plain text or HTML body) |
-| `reply_to_email` | Reply or reply-all with optional HTML body |
-| `forward_email` | Forward with optional message, CC/BCC; `mode="draft"` saves it without a window, keeping the original attachments |
+| `compose_email` | Draft (default), open or send new emails (plain text or HTML body) |
+| `reply_to_email` | Reply or reply-all by message id or subject; draft by default |
+| `forward_email` | Forward with optional message, CC/BCC; the default `mode="draft"` saves it without a window, keeping the original attachments |
 | `manage_drafts` | Create, list, open, send, and delete drafts, by subject or draft id |
 | `create_rich_email_draft` | Export an unsent HTML `.eml` preview; Mail opens it in a read-only viewer. Use `compose_email(mode="draft")` for a sendable draft |
 
@@ -181,7 +183,7 @@ claude mcp add apple-mail -- /bin/bash $(pwd)/start_mcp.sh
 |------|-------------|
 | `get_statistics` | Email analytics (volume, top senders, read ratios) |
 | `export_emails` | Export single emails or mailboxes to TXT/HTML |
-| `inbox_dashboard` | Interactive UI dashboard (requires mcp-ui-server) |
+| `inbox_dashboard` | Read-only UI dashboard (requires mcp-ui-server) |
 
 ## Configuration
 
@@ -230,7 +232,7 @@ Batch operations have conservative defaults to prevent accidental bulk actions:
 |-----------|---------------|
 | `update_email_status` | 10 emails |
 | `manage_trash` | 5 emails |
-| `move_email` | 1 email |
+| `move_email` | 50 emails |
 
 Override via function parameters when needed.
 
@@ -241,13 +243,15 @@ By default the server can write and attach files anywhere your user account can,
 **Writes** (`save_email_attachment`, `export_emails`, `create_rich_email_draft`'s `output_path`) are refused for:
 
 - any dotfile or dot-folder directly in your home folder: shell startup files (`~/.zshrc`, `~/.zshenv`, `~/.zprofile`, `~/.zlogin`, `~/.bashrc`, `~/.bash_profile`, `~/.profile`), `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config` (incl. `~/.config/git`), `~/.gitconfig`, `~/.netrc`, `~/.envrc`, `~/.local/bin`, ...
-- `.git/hooks`, `.git/config` and `.envrc` in any folder
+- `.git/hooks`, `.git/config`, `.envrc`, `.mcp.json`, `.claude`, `.cursor`, `.husky` and VS Code task/settings files in any folder
 - autostart, persistence and app-config folders: `~/Library/LaunchAgents`, `~/Library/LaunchDaemons`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`, `~/Library/Application Support` (incl. `com.apple.backgroundtaskmanagementagent`), `~/Library/Application Scripts`, `~/Library/Preferences`, `~/Library/Keychains`, `~/Library/Mail`, `~/Library/Containers`, ...
-- folders on `PATH`: `~/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, and `/etc`
+- applications and tools: `/Applications`, `~/Applications`, `~/bin`, `/usr/local`, `/opt/homebrew`, `/Library/Frameworks`, `/etc`, and this server's own code
 
-**Attachments** (`compose_email`, `reply_to_email`, ...) may be any readable file except secrets: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.netrc`, `~/.git-credentials`, `~/.config/gh`, `.env` files, `~/Library/Keychains`, and browser profiles and cookie stores (Safari, Chrome, Firefox, Edge, Brave, Arc, ...).
+An existing file is never replaced unless the call passes `overwrite=True`; exports always pick a new name.
 
-Paths are resolved (`~`, `..`, symlinks) before checking, and matching is case-insensitive like APFS.
+**Attachments** (`compose_email`, `reply_to_email`, ...) may be any readable file except secrets: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.netrc`, `~/.git-credentials`, `~/.config/gh`, `.env` and `.env.*` files, private keys and key stores (`id_rsa`, `.pem`, `.p12`, `.kdbx`, ...), shell history, `~/Library/Mail`, `~/Library/Messages`, Slack/Discord/Signal data, `~/Library/Keychains`, and browser profiles and cookie stores (Safari, Chrome, Firefox, Edge, Brave, Arc, ...).
+
+Paths are resolved (`~`, `..`, symlinks, the `/System/Volumes/Data` alias) before checking, and matching is case-insensitive like APFS.
 
 **Restricting further (opt-in).** To confine writes or attachments to specific folders, list them (colon-separated) in the server's `env`, or pass `--write-dir` / `--attach-dir` (repeatable) as arguments. Once set, only those folders are allowed for that side, and the denylist still applies inside them. The tool's own cache (`~/Library/Caches/apple-mail-mcp`, the default rich-draft location) stays writable.
 
@@ -349,7 +353,7 @@ Follow these steps when cutting a new release to keep all version strings in syn
 
 ## Privacy Policy
 
-The server runs entirely on your Mac, makes no network requests of its own and collects nothing. It reads Mail.app data only when a tool asks, returns it to your MCP client, and sends email only when you ask a sending tool to. Installing through the plugin downloads the pinned `mcp-apple-mail` package from PyPI with `uvx`. Full policy: [PRIVACY.md](PRIVACY.md).
+The server runs entirely on your Mac, makes no network requests of its own and collects nothing. It reads Mail.app data only when a tool asks, returns it to your MCP client, and sends email only when you ask a sending tool to. The plugin runs the code in this repository; `uv` downloads its locked dependencies from PyPI on first launch. Full policy: [PRIVACY.md](PRIVACY.md).
 
 ## License
 

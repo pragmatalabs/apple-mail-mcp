@@ -9,6 +9,7 @@ from apple_mail_mcp.server import mcp
 from apple_mail_mcp.core import (
     inject_preferences,
     escape_applescript,
+    sanitize_field_script,
     run_applescript,
     inbox_mailbox_script,
     content_preview_script,
@@ -204,6 +205,7 @@ def _list_inbox_emails_json(
                             set shouldInclude to false
                         end if
                         if shouldInclude then
+                            {sanitize_field_script("messageSubject", "messageSender", "messageInternetId")}
                             set end of resultLines to messageSubject & "|||" & messageSender & "|||" & (messageDate as string) & "|||" & messageRead & "|||" & accountName & "|||" & messageInternalId & "|||" & messageInternetId
                         end if
                     end try

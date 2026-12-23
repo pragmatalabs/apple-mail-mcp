@@ -292,6 +292,7 @@ class TestComposeToolsReportBusyLock(unittest.TestCase):
                 subject_keyword="test",
                 to="x@example.com",
                 message="FYI",
+                mode="send",
             )
         self._assert_busy(result, mock_run)
 

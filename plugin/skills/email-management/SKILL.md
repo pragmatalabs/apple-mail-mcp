@@ -49,7 +49,7 @@ The Apple Mail MCP provides comprehensive email management capabilities:
 1. **Get Overview**: `get_inbox_overview()` - See unread counts, recent emails, suggested actions
 2. **Identify Priorities**: `search_emails()` with keywords like "urgent", "action required", "deadline"
 3. **Quick Responses**:
-    - For immediate replies: `reply_to_email()`
+    - For replies: `reply_to_email()` saves a draft; pass `mode="send"` only when the user authorized sending
     - For considered responses: `manage_drafts(action="create")`
     - For sendable rich newsletters, status updates, or HTML-heavy drafts: `compose_email(body_html="...", body="...", mode="draft")`
 4. **Organize by Category**:

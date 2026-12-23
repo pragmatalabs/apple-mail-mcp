@@ -1,0 +1,4 @@
+# Direct dependencies. requirements.txt is the hashed lock built from this file:
+#   cd plugin && uv pip compile --universal --python-version 3.10 --generate-hashes requirements.in -o requirements.txt
+fastmcp==3.4.10
+mcp-ui-server==1.0.0

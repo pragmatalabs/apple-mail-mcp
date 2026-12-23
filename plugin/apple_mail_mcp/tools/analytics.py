@@ -1,11 +1,12 @@
 """Analytics tools: attachments, statistics, exports, and dashboard."""
 
+import os
 from typing import Optional, List, Dict, Any
 
 from apple_mail_mcp.annotations import local_write, read_only
 from apple_mail_mcp.server import mcp
 from apple_mail_mcp.paths import validate_write_path
-from apple_mail_mcp.core import inject_preferences, escape_applescript, run_applescript, inbox_mailbox_script, build_mailbox_ref
+from apple_mail_mcp.core import inject_preferences, escape_applescript, html_escape_script, sanitize_field_script, run_applescript, inbox_mailbox_script, build_mailbox_ref
 from apple_mail_mcp.constants import SKIP_FOLDERS
 
 
@@ -489,6 +490,10 @@ def export_emails(
     if path_error:
         return path_error
 
+    # `format` becomes the file extension, so anything else could add path parts.
+    if format not in ("txt", "html"):
+        return f"Error: Invalid format '{format}'. Use: txt, html"
+
     # Escape all user inputs for AppleScript
     safe_account = escape_applescript(account)
     safe_mailbox = escape_applescript(mailbox)
@@ -547,8 +552,16 @@ def export_emails(
                     set safeSubject to safeSubjectParts as string
                     set AppleScript's text item delimiters to ""
 
-                    set fileName to safeSubject & ".{safe_format}"
-                    set filePath to "{safe_save_dir}/" & fileName
+                    if length of safeSubject > 80 then set safeSubject to text 1 thru 80 of safeSubject
+
+                    -- The sender picks the subject, so never replace a file
+                    -- that happens to have the same name.
+                    set filePath to "{safe_save_dir}/" & safeSubject & ".{safe_format}"
+                    set copyNumber to 1
+                    repeat while (do shell script "p=" & quoted form of filePath & "; if [ -e \\"$p\\" ] || [ -L \\"$p\\" ]; then echo 1; else echo 0; fi") is "1"
+                        set copyNumber to copyNumber + 1
+                        set filePath to "{safe_save_dir}/" & safeSubject & " " & copyNumber & ".{safe_format}"
+                    end repeat
 
                     -- Prepare export content
                     if "{safe_format}" is "txt" then
@@ -557,11 +570,13 @@ def export_emails(
                         set exportContent to exportContent & "Date: " & (messageDate as string) & return & return
                         set exportContent to exportContent & messageContent
                     else if "{safe_format}" is "html" then
-                        set exportContent to "<html><body>"
+                        set safeContent to messageContent
+                        {html_escape_script("messageSubject", "messageSender", "safeContent")}
+                        set exportContent to "<html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\\"default-src 'none'; style-src 'unsafe-inline'\\"></head><body>"
                         set exportContent to exportContent & "<h2>" & messageSubject & "</h2>"
                         set exportContent to exportContent & "<p><strong>From:</strong> " & messageSender & "</p>"
                         set exportContent to exportContent & "<p><strong>Date:</strong> " & (messageDate as string) & "</p>"
-                        set exportContent to exportContent & "<hr>" & messageContent
+                        set exportContent to exportContent & "<hr><pre style='white-space:pre-wrap'>" & safeContent & "</pre>"
                         set exportContent to exportContent & "</body></html>"
                     end if
 
@@ -591,6 +606,14 @@ def export_emails(
         '''
 
     elif scope == "entire_mailbox":
+        # A fresh folder each time, so an export never writes over old files.
+        base_dir = os.path.join(save_dir, mailbox.replace("/", "-").lstrip(".") + "_export")
+        export_dir, copy_number = base_dir, 1
+        while os.path.lexists(export_dir):
+            copy_number += 1
+            export_dir = f"{base_dir}_{copy_number}"
+        safe_export_dir = escape_applescript(export_dir)
+
         script = f'''
         tell application "Mail"
             set outputText to "EXPORTING MAILBOX" & return & return
@@ -613,8 +636,8 @@ def export_emails(
                 set exportCount to 0
 
                 -- Create export directory
-                set exportDir to "{safe_save_dir}/{safe_mailbox}_export"
-                do shell script "mkdir -p " & quoted form of exportDir
+                set exportDir to "{safe_export_dir}"
+                do shell script "mkdir -p " & quoted form of "{safe_save_dir}" & " && mkdir " & quoted form of exportDir
 
                 repeat with aMessage in mailboxMessages
                     if exportCount >= {max_emails} then exit repeat
@@ -627,7 +650,9 @@ def export_emails(
 
                         -- Create safe filename with index
                         set exportCount to exportCount + 1
-                        set fileName to exportCount & "_" & messageSubject & ".{safe_format}"
+                        set shortSubject to messageSubject
+                        if length of shortSubject > 80 then set shortSubject to text 1 thru 80 of shortSubject
+                        set fileName to (exportCount as string) & "_" & shortSubject & ".{safe_format}"
 
                         -- Remove unsafe characters
                         set AppleScript's text item delimiters to "/"
@@ -645,11 +670,13 @@ def export_emails(
                             set exportContent to exportContent & "Date: " & (messageDate as string) & return & return
                             set exportContent to exportContent & messageContent
                         else if "{safe_format}" is "html" then
-                            set exportContent to "<html><body>"
+                            set safeContent to messageContent
+                            {html_escape_script("messageSubject", "messageSender", "safeContent")}
+                            set exportContent to "<html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\\"default-src 'none'; style-src 'unsafe-inline'\\"></head><body>"
                             set exportContent to exportContent & "<h2>" & messageSubject & "</h2>"
                             set exportContent to exportContent & "<p><strong>From:</strong> " & messageSender & "</p>"
                             set exportContent to exportContent & "<p><strong>Date:</strong> " & (messageDate as string) & "</p>"
-                            set exportContent to exportContent & "<hr>" & messageContent
+                            set exportContent to exportContent & "<hr><pre style='white-space:pre-wrap'>" & safeContent & "</pre>"
                             set exportContent to exportContent & "</body></html>"
                         end if
 
@@ -744,6 +771,7 @@ def _get_recent_emails_structured(
                         end try
 
                         -- Format as parseable string: SUBJECT|||SENDER|||DATE|||READ|||ACCOUNT|||PREVIEW
+                        {sanitize_field_script("messageSubject", "messageSender")}
                         set emailRecord to messageSubject & "|||" & messageSender & "|||" & (messageDate as string) & "|||" & messageRead & "|||" & accountName & "|||" & messagePreview
                         set end of allEmails to emailRecord
                         set emailCount to emailCount + 1
@@ -788,12 +816,11 @@ def _get_recent_emails_structured(
 @inject_preferences
 def inbox_dashboard() -> Any:
     """
-    Get an interactive dashboard view of your email inbox.
+    Get a read-only dashboard view of your email inbox.
 
     Returns an interactive UI dashboard resource that displays:
     - Unread email counts by account (visual cards with badges)
     - Recent emails across all accounts (filterable list)
-    - Quick action buttons for common operations (Mark Read, Archive, Delete)
     - Search functionality to filter emails
 
     This tool returns a UIResource that can be rendered by compatible
