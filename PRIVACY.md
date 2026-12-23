@@ -34,8 +34,10 @@ entirely on your Mac. It has no backend, no accounts and no analytics.
 
 ## Retention
 
-The server stores no mail data. Nothing is kept between calls apart from
-the lock file and any files you explicitly save or export.
+Nothing is kept between calls apart from the lock file, any files you
+explicitly save or export, and rich drafts: `create_rich_email_draft` leaves
+its `.eml` files in `~/Library/Caches/apple-mail-mcp/rich-drafts` (readable
+only by you) until you delete them.
 
 ## Your control
 

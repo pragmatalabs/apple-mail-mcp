@@ -13,7 +13,7 @@ from typing import Optional, List, Tuple
 from apple_mail_mcp.annotations import local_write, sends_mail
 from apple_mail_mcp import server
 from apple_mail_mcp.server import mcp
-from apple_mail_mcp.paths import validate_read_path, validate_write_path
+from apple_mail_mcp.paths import validate_new_file_path, validate_read_path
 from apple_mail_mcp.tools.raw_source import get_email_source
 from apple_mail_mcp.tools.reply_verification import (
     verify_reply_body_outside_quote,
@@ -26,6 +26,7 @@ from apple_mail_mcp.core import (
     build_mailbox_ref,
     mail_automation_lock,
     MAIL_AUTOMATION_BUSY_ERROR,
+    OSASCRIPT,
 )
 
 # Explicit font stack for HTML fragments that get pasted into Mail's compose
@@ -58,7 +59,8 @@ def _safe_eml_name(subject):
 def _default_rich_draft_path(subject):
     """Return default output path for generated rich draft EML files."""
     drafts_dir = Path.home() / "Library" / "Caches" / "apple-mail-mcp" / "rich-drafts"
-    drafts_dir.mkdir(parents=True, exist_ok=True)
+    drafts_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    drafts_dir.chmod(0o700)
     return drafts_dir / (_safe_eml_name(subject) + ".eml")
 
 
@@ -202,7 +204,7 @@ def _html_to_pasteboard_script(html_temp_path, pb_var="pb", old_clip_var="oldCli
     caller can restore it, and reads the HTML from ``html_temp_path`` (written
     by the Python caller to avoid AppleScript string-escaping issues).
     """
-    return f"""set htmlString to do shell script "cat '{html_temp_path}'"
+    return f"""set htmlString to do shell script "cat " & quoted form of "{escape_applescript(html_temp_path)}"
 set {pb_var} to current application's NSPasteboard's generalPasteboard()
 set {old_clip_var} to {pb_var}'s stringForType:(current application's NSPasteboardTypeString)
 set htmlNSStr to current application's NSString's stringWithString:htmlString
@@ -276,6 +278,7 @@ def create_rich_email_draft(
     open_in_mail: bool = True,
     save_as_draft: bool = False,
     from_address: Optional[str] = None,
+    overwrite: bool = False,
 ) -> str:
     """
     Create a rich-text email draft by generating an unsent `.eml` message and optionally opening it in Mail.
@@ -291,7 +294,7 @@ def create_rich_email_draft(
         html_body: Optional HTML body. If omitted but text_body is provided, a basic HTML wrapper is generated.
         cc: Optional CC recipients, comma-separated for multiple
         bcc: Optional BCC recipients, comma-separated for multiple
-        output_path: Optional path for the generated `.eml` file (same protected-location
+        output_path: Optional path for the generated file; must end in `.eml` (same protected-location
             rules as save_email_attachment; defaults to ~/Library/Caches/apple-mail-mcp/rich-drafts)
         open_in_mail: If True, open the generated `.eml` in Mail (default: True)
         save_as_draft: Not currently supported. Mail opens a `.eml` as a read-only message
@@ -299,6 +302,7 @@ def create_rich_email_draft(
             Passing True is reported honestly in the output rather than silently ignored;
             use `compose_email(mode="draft")` or `manage_drafts` for a real, sendable draft.
         from_address: Optional sender address to stamp into the `.eml` `From:` header. Must be one of the account's configured email addresses. When omitted, Mail fills the account's default "Send new messages from" address on open.
+        overwrite: Replace output_path if it already exists (default: False, refuse)
 
     Returns:
         Confirmation with the generated `.eml` path, missing details, and Mail-open/save status
@@ -345,19 +349,24 @@ def create_rich_email_draft(
     message.add_alternative(rich_body, subtype="html")
 
     if output_path:
-        safe_output_path, path_error = validate_write_path(output_path)
+        if not output_path.strip().casefold().endswith(".eml"):
+            return "Error: output_path must end in .eml"
+        safe_output_path, path_error = validate_new_file_path(output_path, overwrite)
         if path_error:
             return path_error
         draft_path = Path(safe_output_path)
     else:
         draft_path = _default_rich_draft_path(subject)
     draft_path.parent.mkdir(parents=True, exist_ok=True)
-    draft_path.write_bytes(bytes(message))
+    fd = os.open(draft_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as draft_file:
+        os.fchmod(draft_file.fileno(), 0o600)
+        draft_file.write(bytes(message))
 
     opened = False
     save_requested = open_in_mail and save_as_draft
     if open_in_mail:
-        subprocess.run(["open", "-a", "Mail", str(draft_path)], check=True)
+        subprocess.run(["/usr/bin/open", "-a", "Mail", str(draft_path)], check=True)
         opened = True
 
     output_lines = ["RICH EMAIL DRAFT", "", "✓ Rich draft prepared successfully!", ""]
@@ -448,6 +457,16 @@ def _send_html_email(
             "Email opened in Mail for review (HTML). Edit and send when ready."
         )
 
+    # The user may have switched apps since the paste. Never send or save by
+    # typing into another app; "open" types nothing more, so it needs no check.
+    final_focus_check = "" if mode == "open" else """if not (frontmost of process "Mail") then
+        if oldClip is not missing value then
+            pb's clearContents()
+            pb's setString:oldClip forType:(current application's NSPasteboardTypeString)
+        end if
+        error "Mail is not the front app, so keystrokes were withheld and nothing was delivered. A compose window may be left open in Mail."
+    end if"""
+
     # Write HTML to temp file so the AppleScript can read it without
     # worrying about escaping quotes/special chars in the HTML string.
     tmp = tempfile.NamedTemporaryFile(
@@ -518,6 +537,13 @@ tell application "System Events"
         set focusWaited to focusWaited + 1
     end repeat
     delay 0.5
+    if not (frontmost of process "Mail") then
+        if oldClip is not missing value then
+            pb's clearContents()
+            pb's setString:oldClip forType:(current application's NSPasteboardTypeString)
+        end if
+        error "Mail is not the front app, so keystrokes were withheld and nothing was delivered. A compose window may be left open in Mail."
+    end if
     tell process "Mail"
         -- Tab through: To -> Cc -> Bcc -> Subject -> Body
         -- 7 tabs covers all combinations of visible/hidden CC/BCC fields
@@ -540,13 +566,14 @@ end tell
 
 -- Step 4c: Final action (send / save draft / leave open)
 tell application "System Events"
+    {final_focus_check}
     tell process "Mail"
         {post_paste_script}
     end tell
 end tell
 
 -- Step 5: Clean up temp file
-do shell script "rm -f '{html_temp_path}'"
+do shell script "rm -f " & quoted form of "{escape_applescript(html_temp_path)}"
 
 -- Step 6: Restore clipboard
 if oldClip is not missing value then
@@ -560,7 +587,7 @@ return "{success_text}"
     try:
         with mail_automation_lock():
             result = subprocess.run(
-                ["osascript", "-"],
+                [OSASCRIPT, "-"],
                 input=script.encode("utf-8"),
                 capture_output=True,
                 timeout=30,
@@ -850,34 +877,39 @@ def _verify_saved_reply_body(
 @inject_preferences
 def reply_to_email(
     account: str,
-    subject_keyword: str,
-    reply_body: str,
+    subject_keyword: str = "",
+    reply_body: str = "",
     reply_to_all: bool = False,
     cc: Optional[str] = None,
     bcc: Optional[str] = None,
-    send: bool = True,
+    send: bool = False,
     mode: Optional[str] = None,
     attachments: Optional[str] = None,
     body_html: Optional[str] = None,
     from_address: Optional[str] = None,
     mailbox: str = "INBOX",
+    message_id: Optional[str] = None,
 ) -> str:
     """
-    Reply to an email matching a subject keyword.
+    Reply to an email found by message_id or subject keyword.
+
+    Saves a draft unless sending is asked for with mode="send" (or send=True).
+    Prefer message_id: anyone can send mail with a matching subject.
 
     Args:
         account: Account name (e.g., "Gmail", "Work")
-        subject_keyword: Keyword to search for in email subjects
-        reply_body: The body text of the reply
+        subject_keyword: Keyword to search for in email subjects (ignored with message_id)
+        reply_body: The body text of the reply (required)
         reply_to_all: If True, reply to all recipients; if False, reply only to sender (default: False)
         cc: Optional CC recipients, comma-separated for multiple
         bcc: Optional BCC recipients, comma-separated for multiple
-        send: If True (default), send immediately; if False, save as draft. Ignored if mode is set.
+        send: If True, send immediately; if False (default), save as draft. Ignored if mode is set.
         mode: Delivery mode — "send" (send immediately), "draft" (save silently), or "open" (open compose window for review). Overrides send parameter when set.
         attachments: Optional file paths to attach, comma-separated for multiple (e.g., "/path/to/file1.png,/path/to/file2.pdf")
         body_html: Optional HTML body for rich formatting (bold, headings, links, colors). When provided, the reply is pasted as HTML. The plain 'reply_body' field is still required as fallback text.
         from_address: Optional sender address to use for this reply. Must be one of the account's configured email addresses. When omitted, Mail uses the account's default "Send new messages from" setting.
         mailbox: Mailbox to look for the message in (default: "INBOX", which also matches localized inbox names). Use "/" for nested folders, e.g. "Projects/2026/Private".
+        message_id: Numeric internal Mail id returned by search_emails; overrides subject_keyword
 
     Returns:
         Confirmation message with details of the reply sent, saved draft, or opened draft
@@ -898,7 +930,15 @@ def reply_to_email(
             'Use mode="draft" to save the reply, or mode="open" to review it in Mail.'
         )
 
+    message_id, id_error = _normalize_message_id(message_id)
+    if id_error:
+        return id_error
+    if not message_id and not subject_keyword:
+        return "Error: subject_keyword or message_id is required"
+
     reply_body = _strip_cdata_wrappers(reply_body) or ""
+    if not reply_body.strip():
+        return "Error: reply_body is required"
     body_html = _strip_cdata_wrappers(body_html)
 
     sender_override, sender_error = _validate_from_address(account, from_address)
@@ -907,7 +947,25 @@ def reply_to_email(
 
     # Escape all user inputs for AppleScript
     safe_account = escape_applescript(account)
-    safe_subject_keyword = escape_applescript(subject_keyword)
+    target_desc = (
+        f"id {message_id}" if message_id else escape_applescript(subject_keyword)
+    )
+
+    # Validate attachments first: returning later would leak the temp files
+    attachment_script = ""
+    attachment_info = ""
+    if attachments:
+        validated_paths, error = _validate_attachment_paths(attachments)
+        if error:
+            return error
+        for path in validated_paths:
+            safe_path = escape_applescript(path)
+            attachment_script += f'''
+                set theFile to POSIX file "{safe_path}"
+                make new attachment with properties {{file name:theFile}} at after the last paragraph
+                delay 1
+            '''
+            attachment_info += f"  {path}\n"
 
     # Write reply body to a temp file to avoid AppleScript string escaping
     # issues with special characters (em dashes, curly quotes, colons, etc.)
@@ -975,22 +1033,6 @@ def reply_to_email(
             make new bcc recipient at end of bcc recipients of replyMessage with properties {{address:"{safe_addr}"}}
             '''
 
-    # Build attachment script if provided
-    attachment_script = ""
-    attachment_info = ""
-    if attachments:
-        validated_paths, error = _validate_attachment_paths(attachments)
-        if error:
-            return error
-        for path in validated_paths:
-            safe_path = escape_applescript(path)
-            attachment_script += f'''
-                set theFile to POSIX file "{safe_path}"
-                make new attachment with properties {{file name:theFile}} at after the last paragraph
-                delay 1
-            '''
-            attachment_info += f"  {path}\n"
-
     safe_cc = escape_applescript(cc) if cc else ""
     safe_bcc = escape_applescript(bcc) if bcc else ""
     safe_attachment_info = (
@@ -998,7 +1040,7 @@ def reply_to_email(
     )
 
     # Read body from temp file in AppleScript (avoids all string escaping issues)
-    read_body_script = f'set replyBodyText to do shell script "cat " & quoted form of "{body_temp_path}"'
+    read_body_script = f'set replyBodyText to do shell script "cat " & quoted form of "{escape_applescript(body_temp_path)}"'
 
     # Determine behavior per mode
     # All modes use HTML clipboard paste (via NSPasteboard) to insert the reply body.
@@ -1098,8 +1140,8 @@ def reply_to_email(
             set outputText to outputText & "Saved draft Message-ID: " & savedDraftMessageID & return
         """
 
-    cleanup_script = f'do shell script "rm -f " & quoted form of "{body_temp_path}"'
-    html_cleanup_script = f'do shell script "rm -f \'{html_temp_path}\'"'
+    cleanup_script = f'do shell script "rm -f " & quoted form of "{escape_applescript(body_temp_path)}"'
+    html_cleanup_script = f'do shell script "rm -f " & quoted form of "{escape_applescript(html_temp_path)}"'
 
     sender_script = _compose_sender_script(
         "replyMessage", "targetAccount", sender_override
@@ -1125,20 +1167,7 @@ tell application "Mail"
 
         set targetAccount to account "{safe_account}"
         {build_mailbox_ref(mailbox, account_var="targetAccount", var_name="inboxMailbox")}
-        set inboxMessages to every message of inboxMailbox
-        set foundMessage to missing value
-
-        -- Find the first matching message
-        repeat with aMessage in inboxMessages
-            try
-                set messageSubject to subject of aMessage
-
-                if messageSubject contains "{safe_subject_keyword}" then
-                    set foundMessage to aMessage
-                    exit repeat
-                end if
-            end try
-        end repeat
+        {_find_message_script(message_id, subject_keyword, "inboxMailbox")}
 
         if foundMessage is not missing value then
             set messageSubject to subject of foundMessage
@@ -1206,6 +1235,9 @@ tell application "Mail"
                 end tell
                 -- settle delay so the compose window's body holds keyboard focus
                 delay 0.8
+                if not (frontmost of process "Mail") then
+                    error "Mail is not the front app, so keystrokes were withheld and nothing was delivered. A compose window may be left open in Mail."
+                end if
                 tell process "Mail"
                     keystroke "v" using command down
                 end tell
@@ -1237,7 +1269,7 @@ tell application "Mail"
 
     script += f"""
             else
-                set outputText to outputText & "No email found matching: {safe_subject_keyword} (searched mailbox: {escape_applescript(mailbox)})" & return
+                set outputText to outputText & "No email found matching: {target_desc} (searched mailbox: {escape_applescript(mailbox)})" & return
             end if
 
             -- Clean up temp files
@@ -1273,7 +1305,7 @@ tell application "Mail"
         # Use osascript directly for AppleScriptObjC (use framework) support
         with mail_automation_lock():
             result = subprocess.run(
-                ["osascript", "-"],
+                [OSASCRIPT, "-"],
                 input=script.encode("utf-8"),
                 capture_output=True,
                 timeout=30,
@@ -1326,12 +1358,14 @@ def compose_email(
     cc: Optional[str] = None,
     bcc: Optional[str] = None,
     attachments: Optional[str] = None,
-    mode: str = "send",
+    mode: str = "draft",
     body_html: Optional[str] = None,
     from_address: Optional[str] = None,
 ) -> str:
     """
-    Compose and send a new email from a specific account.
+    Compose a new email from a specific account.
+
+    Saves a draft unless mode="send" is passed.
 
     Args:
         account: Account name to send from (e.g., "Gmail", "Work", "Personal")
@@ -1341,7 +1375,7 @@ def compose_email(
         cc: Optional CC recipients, comma-separated for multiple
         bcc: Optional BCC recipients, comma-separated for multiple
         attachments: Optional file paths to attach, comma-separated for multiple (e.g., "/path/to/file1.png,/path/to/file2.pdf")
-        mode: Delivery mode — "send" (send immediately, default), "draft" (save to Drafts without opening a window; the result gives the draft's id for manage_drafts), or "open" (open compose window for review before sending). With body_html, "draft" still uses a compose window, because the HTML body is pasted in.
+        mode: Delivery mode — "send" (send immediately), "draft" (default; save to Drafts without opening a window; the result gives the draft's id for manage_drafts), or "open" (open compose window for review before sending). With body_html, "draft" still uses a compose window, because the HTML body is pasted in.
         body_html: Optional HTML body for rich formatting (bold, headings, links, colors). When provided, the email is sent as HTML. The plain 'body' field is still required as fallback text.
         from_address: Optional sender address to use for this message. Must be one of the account's configured email addresses. When omitted, Mail uses the account's default "Send new messages from" setting.
 
@@ -1668,11 +1702,13 @@ def forward_email(
     cc: Optional[str] = None,
     bcc: Optional[str] = None,
     from_address: Optional[str] = None,
-    mode: str = "send",
+    mode: str = "draft",
     message_id: Optional[str] = None,
 ) -> str:
     """
     Forward an email to one or more recipients.
+
+    Saves a draft unless mode="send" is passed.
 
     Args:
         account: Account name (e.g., "Gmail", "Work")
@@ -1683,7 +1719,7 @@ def forward_email(
         cc: Optional CC recipients, comma-separated for multiple
         bcc: Optional BCC recipients, comma-separated for multiple
         from_address: Optional sender address to use when forwarding. Must be one of the account's configured email addresses. When omitted, Mail uses the account's default "Send new messages from" setting.
-        mode: "send" (default), "open" (Mail's own forward in a compose window, left for review, not sent), or "draft" (saved to Drafts without opening a window). A draft is rebuilt from the original: its plain-text body under a "Begin forwarded message:" header, with copies of the original attachments. It has no HTML formatting.
+        mode: "send" (send immediately), "open" (Mail's own forward in a compose window, left for review, not sent), or "draft" (default; saved to Drafts without opening a window). A draft is rebuilt from the original: its plain-text body under a "Begin forwarded message:" header, with copies of the original attachments. It has no HTML formatting.
         message_id: Numeric internal Mail id returned by search_emails; overrides subject_keyword
 
     Returns:
@@ -1781,7 +1817,7 @@ def forward_email(
         fwd_html_tmp.write(fwd_html_content)
         fwd_html_tmp.close()
         fwd_html_temp_path = fwd_html_tmp.name
-        fwd_html_cleanup_script = f'do shell script "rm -f \'{fwd_html_temp_path}\'"'
+        fwd_html_cleanup_script = f'do shell script "rm -f " & quoted form of "{escape_applescript(fwd_html_temp_path)}"'
         fwd_html_paste_script = f"""
                 set visible of forwardMessage to true
                 activate
@@ -1793,6 +1829,17 @@ def forward_email(
                 {_html_to_pasteboard_script(fwd_html_temp_path)}
 
                 tell application "System Events"
+                    set focusWaited to 0
+                    repeat until (frontmost of process "Mail") or (focusWaited is greater than or equal to 40)
+                        try
+                            set frontmost of process "Mail" to true
+                        end try
+                        delay 0.1
+                        set focusWaited to focusWaited + 1
+                    end repeat
+                    if not (frontmost of process "Mail") then
+                        error "Mail is not the front app, so keystrokes were withheld and nothing was delivered. A compose window may be left open in Mail."
+                    end if
                     tell process "Mail"
                         keystroke "v" using command down
                     end tell
@@ -1914,7 +1961,7 @@ tell application "Mail"
             # Use osascript directly for AppleScriptObjC (use framework) support
             with mail_automation_lock():
                 result = subprocess.run(
-                    ["osascript", "-"],
+                    [OSASCRIPT, "-"],
                     input=script.encode("utf-8"),
                     capture_output=True,
                     timeout=30,
@@ -1979,6 +2026,15 @@ def manage_drafts(
     find_draft_script = _find_message_script(
         draft_id, draft_subject or "", "draftsMailbox", found_var="foundDraft"
     )
+    # A subject keyword can match several drafts. Sending or deleting the first
+    # one found cannot be undone, so stop and ask for an id instead.
+    unique_draft_script = ""
+    if not draft_id:
+        unique_draft_script = f"""
+                set draftMatches to (every message of draftsMailbox whose subject contains "{escape_applescript(draft_subject or "")}")
+                if (count of draftMatches) > 1 then
+                    error "" & (count of draftMatches) & " drafts match that subject; nothing was changed. Use action=\\"list\\" and pass draft_id."
+                end if"""
     draft_target = f"id {draft_id}" if draft_id else escape_applescript(draft_subject or "")
 
     if action == "list":
@@ -2106,6 +2162,7 @@ def manage_drafts(
             try
                 set targetAccount to account "{safe_account}"
                 set draftsMailbox to mailbox "Drafts" of targetAccount
+                {unique_draft_script}
                 {find_draft_script}
 
                 if foundDraft is not missing value then
@@ -2176,6 +2233,7 @@ def manage_drafts(
             try
                 set targetAccount to account "{safe_account}"
                 set draftsMailbox to mailbox "Drafts" of targetAccount
+                {unique_draft_script}
                 {find_draft_script}
 
                 if foundDraft is not missing value then

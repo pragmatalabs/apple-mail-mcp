@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Apple Mail Inbox Dashboard</title>
     <style>
@@ -346,54 +347,6 @@
             text-overflow: ellipsis;
         }
 
-        .email-actions {
-            display: flex;
-            gap: 8px;
-            opacity: 0;
-            transition: var(--transition-fast);
-            flex-shrink: 0;
-        }
-
-        .email-item:hover .email-actions {
-            opacity: 1;
-        }
-
-        .action-btn {
-            width: 32px;
-            height: 32px;
-            border: none;
-            border-radius: var(--radius-sm);
-            background: var(--bg-secondary);
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: var(--transition-fast);
-            box-shadow: var(--shadow-sm);
-        }
-
-        .action-btn:hover {
-            background: var(--bg-active);
-        }
-
-        .action-btn svg {
-            width: 16px;
-            height: 16px;
-            fill: var(--text-secondary);
-        }
-
-        .action-btn.mark-read:hover svg {
-            fill: var(--accent-blue);
-        }
-
-        .action-btn.archive:hover svg {
-            fill: var(--accent-orange);
-        }
-
-        .action-btn.delete:hover svg {
-            fill: var(--accent-red);
-        }
-
         /* Empty State */
         .empty-state {
             display: flex;
@@ -490,9 +443,6 @@
                 grid-template-columns: 1fr;
             }
 
-            .email-actions {
-                opacity: 1;
-            }
         }
     </style>
 </head>
@@ -538,9 +488,6 @@
 
     <!-- Toast Notification -->
     <div class="toast" id="toast"></div>
-
-    <!-- MCP Apps SDK -->
-    <script src="https://cdn.jsdelivr.net/npm/@anthropic-ai/mcp-apps-sdk@latest/dist/mcp-apps-sdk.umd.js"></script>
 
     <script>
         // Data placeholders - will be replaced with actual data
@@ -683,44 +630,7 @@
                         <div class="email-subject">${escapeHtml(email.subject || '(No Subject)')}</div>
                         <div class="email-preview">${escapeHtml(email.preview || '')}</div>
                     </div>
-                    <div class="email-actions">
-                        <button class="action-btn mark-read" title="${email.is_read ? 'Mark as Unread' : 'Mark as Read'}">
-                            <svg viewBox="0 0 24 24">
-                                <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/>
-                            </svg>
-                        </button>
-                        <button class="action-btn archive" title="Archive">
-                            <svg viewBox="0 0 24 24">
-                                <path d="M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"/>
-                            </svg>
-                        </button>
-                        <button class="action-btn delete" title="Delete">
-                            <svg viewBox="0 0 24 24">
-                                <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
-                            </svg>
-                        </button>
-                    </div>
                 `;
-
-                // Add event listeners for action buttons
-                const markReadBtn = item.querySelector('.mark-read');
-                const archiveBtn = item.querySelector('.archive');
-                const deleteBtn = item.querySelector('.delete');
-
-                markReadBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    handleMarkRead(email, index);
-                });
-
-                archiveBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    handleArchive(email, index);
-                });
-
-                deleteBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    handleDelete(email, index);
-                });
 
                 container.appendChild(item);
             });
@@ -755,67 +665,6 @@
                        preview.includes(lowerQuery);
             });
             renderEmails(filtered);
-        }
-
-        // MCP Action handlers
-        async function handleMarkRead(email, index) {
-            try {
-                if (window.MCPAppsSDK) {
-                    await window.MCPAppsSDK.callTool('update_email_status', {
-                        account: email.account || '',
-                        action: email.is_read ? 'mark_unread' : 'mark_read',
-                        subject_keyword: email.subject
-                    });
-                }
-
-                // Update local state
-                email.is_read = !email.is_read;
-                renderEmails();
-                showToast(email.is_read ? 'Marked as read' : 'Marked as unread');
-            } catch (error) {
-                console.error('Failed to mark email:', error);
-                showToast('Failed to update email status');
-            }
-        }
-
-        async function handleArchive(email, index) {
-            try {
-                if (window.MCPAppsSDK) {
-                    await window.MCPAppsSDK.callTool('move_email', {
-                        account: email.account || '',
-                        subject_keyword: email.subject,
-                        to_mailbox: 'Archive'
-                    });
-                }
-
-                // Remove from local list
-                recentEmails.splice(index, 1);
-                renderEmails();
-                showToast('Email archived');
-            } catch (error) {
-                console.error('Failed to archive email:', error);
-                showToast('Failed to archive email');
-            }
-        }
-
-        async function handleDelete(email, index) {
-            try {
-                if (window.MCPAppsSDK) {
-                    await window.MCPAppsSDK.callTool('manage_trash', {
-                        account: email.account || '',
-                        action: 'move_to_trash',
-                        subject_keyword: email.subject
-                    });
-                }
-
-                // Remove from local list
-                recentEmails.splice(index, 1);
-                renderEmails();
-                showToast('Email moved to trash');
-            } catch (error) {
-                console.error('Failed to delete email:', error);
-                showToast('Failed to delete email');
-            }
         }
 
         // Toast notification

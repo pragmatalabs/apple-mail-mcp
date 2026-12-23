@@ -187,14 +187,14 @@ Respond to messages:
 - Search by subject keyword
 - Custom reply body
 - Reply to sender or all recipients
-- Sends immediately
+- Saves a draft unless asked to send
 
 ### `compose_email`
 Send new emails:
 - Specify sender account
 - TO, CC, and BCC recipients
 - Custom subject and body
-- Immediate sending
+- Saves a draft unless asked to send
 
 ### `list_email_attachments`
 View attachments:
@@ -265,7 +265,7 @@ Ask Claude:
 ## Requirements
 
 - macOS with Apple Mail configured
-- Python 3.7+
+- Python 3.10+
 - Mail app with at least one account configured
 - Appropriate macOS permissions granted
 
@@ -275,7 +275,7 @@ Ask Claude:
 - Some operations (like fetching content) may be slower than metadata-only operations
 - Exchange accounts may have different mailbox structures
 - Moving and replying to emails includes safety limits
-- Email sending is immediate - use with caution
+- Compose, reply and forward save drafts unless `mode="send"` is used
 
 ## Support
 

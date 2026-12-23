@@ -8,7 +8,7 @@ Management skill (also available as `/email-management`).
 ## Requirements
 
 - macOS with Apple Mail set up and at least one account
-- [uv](https://docs.astral.sh/uv/) (provides `uvx`)
+- [uv](https://docs.astral.sh/uv/)
 - On first use, approve the Automation prompt so the server can control Mail.app
 
 ## What it runs
@@ -16,12 +16,12 @@ Management skill (also available as `/email-management`).
 The plugin starts one local MCP server over stdio:
 
 ```
-uvx mcp-apple-mail==3.4.0
+uv run --no-project --with-requirements requirements.txt apple_mail_mcp.py
 ```
 
-On first launch `uvx` downloads that exact, pinned version of
-[`mcp-apple-mail`](https://pypi.org/project/mcp-apple-mail/) and its
-dependencies from PyPI. After that, the server runs on your Mac and talks
+This is the server code in this folder, not the `mcp-apple-mail` package on
+PyPI (that is the upstream project). On first launch `uv` downloads the
+dependencies locked in `requirements.txt` from PyPI. After that, the server runs on your Mac and talks
 only to Mail.app through AppleScript. It makes no network requests of its
 own. Email leaves your Mac only when you ask a tool to send it.
 
@@ -32,7 +32,9 @@ own. Email leaves your Mac only when you ask a tool to send it.
   ask before anything irreversible.
 - Bulk and destructive tools need explicit filters, and emptying the trash
   needs explicit confirmation.
-- File-writing tools refuse sensitive paths (dotfiles, SSH keys, launch agents).
+- Compose, reply and forward save a draft unless `mode="send"` is passed.
+- File-writing tools refuse sensitive paths (dotfiles, SSH keys, launch agents)
+  and never replace an existing file unless told to.
 
 ## Privacy
 

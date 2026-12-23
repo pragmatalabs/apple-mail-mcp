@@ -76,7 +76,8 @@ class ComposeDraftTests(WindowlessDraftMixin, unittest.TestCase):
     def test_send_mode_is_unchanged(self):
         _, scripts = _capture(
             lambda: compose_tools.compose_email(
-                account="Work", to="someone@example.com", subject="Test", body="Body"
+                account="Work", to="someone@example.com", subject="Test", body="Body",
+                mode="send",
             )
         )
         self.assertIn("send newMessage", scripts[-1])

@@ -14,6 +14,10 @@ from typing import Optional, List, Dict, Any, Tuple
 from apple_mail_mcp.server import USER_PREFERENCES
 
 
+# Absolute path, so a different `osascript` earlier on PATH is never run.
+OSASCRIPT = "/usr/bin/osascript"
+
+
 # ---------------------------------------------------------------------------
 # Cross-process AppleScript serialization
 # ---------------------------------------------------------------------------
@@ -52,8 +56,10 @@ def mail_automation_lock(timeout: float = LOCK_WAIT_SECONDS):
     flock is released by the kernel on process exit for any reason,
     including SIGKILL, so a crashed holder cannot leave a stale lock behind.
     """
-    os.makedirs(os.path.dirname(_LOCK_PATH), exist_ok=True)
-    fd = os.open(_LOCK_PATH, os.O_CREAT | os.O_RDWR)
+    os.makedirs(os.path.dirname(_LOCK_PATH), mode=0o700, exist_ok=True)
+    fd = os.open(
+        _LOCK_PATH, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600
+    )
     deadline = time.monotonic() + timeout
     try:
         while True:
@@ -220,6 +226,40 @@ def escape_applescript(value: str) -> str:
     )
 
 
+def _replace_text_script(var_name: str, old: str, new: str) -> str:
+    return f"""
+set AppleScript's text item delimiters to {old}
+set fieldParts to text items of {var_name}
+set AppleScript's text item delimiters to {new}
+set {var_name} to fieldParts as string
+set AppleScript's text item delimiters to ""
+"""
+
+
+def sanitize_field_script(*var_names: str) -> str:
+    """AppleScript that strips the ``|||`` separator and line breaks.
+
+    Subjects and senders are written by whoever sent the mail. Without this,
+    a subject containing ``|||`` forges the sender and id fields after it.
+    """
+    return "".join(
+        f"set {name} to {name} as string\n"
+        + _replace_text_script(name, '{"|||", return, linefeed}', '" "')
+        for name in var_names
+    )
+
+
+def html_escape_script(*var_names: str) -> str:
+    """AppleScript that HTML-escapes text variables in place."""
+    return "".join(
+        f"set {name} to {name} as string\n"
+        + _replace_text_script(name, '"&"', '"&amp;"')
+        + _replace_text_script(name, '"<"', '"&lt;"')
+        + _replace_text_script(name, '">"', '"&gt;"')
+        for name in var_names
+    )
+
+
 def _sanitize_for_json(text: str) -> str:
     """Sanitize text for safe JSON serialization over MCP stdio transport.
 
@@ -258,7 +298,7 @@ def run_applescript(script: str, timeout: int = 120) -> str:
 
     with mail_automation_lock():
         proc = _popen_factory(
-            ["osascript", "-"],
+            [OSASCRIPT, "-"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -331,7 +371,7 @@ def normalize_message_ids(message_ids: Optional[List[Any]]) -> List[str]:
     normalized = []
     for value in message_ids:
         value_text = str(value).strip()
-        if value_text and value_text.isdigit() and value_text not in normalized:
+        if value_text.isascii() and value_text.isdigit() and value_text not in normalized:
             normalized.append(value_text)
 
     return normalized

@@ -7,6 +7,7 @@ from apple_mail_mcp.server import mcp
 from apple_mail_mcp.core import (
     inject_preferences,
     escape_applescript,
+    sanitize_field_script,
     read_flag_index_script,
     run_applescript,
     inbox_mailbox_script,
@@ -444,6 +445,7 @@ def get_needs_response(
                                     set flagLabel to "flagged " & item (flagIndex + 1) of flagColorNames
                                 end if
 
+                                {sanitize_field_script("messageSubject", "messageSender")}
                                 set emailEntry to messageSubject & "|||" & messageSender & "|||" & (messageDate as string) & "|||"
                                 if hasQuestion or isFlagged then
                                     if hasQuestion and isFlagged then

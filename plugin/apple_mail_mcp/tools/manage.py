@@ -4,7 +4,7 @@ from typing import Optional, List
 
 from apple_mail_mcp.annotations import local_write, syncs_with_server
 from apple_mail_mcp.server import mcp
-from apple_mail_mcp.paths import validate_write_path
+from apple_mail_mcp.paths import validate_new_file_path
 from apple_mail_mcp.core import (
     resolve_flag_color,
     contains_any_condition,
@@ -251,6 +251,7 @@ def save_email_attachment(
     save_path: str = "",
     mailbox: str = "INBOX",
     message_id: Optional[str] = None,
+    overwrite: bool = False,
 ) -> str:
     """
     Save a specific attachment from an email to disk.
@@ -265,6 +266,7 @@ def save_email_attachment(
             ~/Library/Application Support, ...) are rejected; see "File Access"
             in the README for opt-in restriction to specific folders.
         mailbox: Mailbox to search in (default: "INBOX"). Use e.g. "Archive" for an already archived message; nested mailboxes use "/".
+        overwrite: Replace save_path if it already exists (default: False, refuse)
 
     Returns:
         Confirmation message with save location
@@ -275,7 +277,7 @@ def save_email_attachment(
 
     # Resolve the destination and reject protected locations (#103).
     # Resolving also expands ~, which POSIX file in AppleScript does not.
-    expanded_path, path_error = validate_write_path(save_path)
+    expanded_path, path_error = validate_new_file_path(save_path, overwrite)
     if path_error:
         return path_error
 
