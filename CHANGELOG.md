@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Saved context and analysis: eight tools and the `mail-context` skill. A local
+  database, with copies of the details and facts, never email text, in iCloud
+  Drive and Google Drive so several Macs share them. Off by default.
+
 ### Security
 - Path guard: `/System/Volumes/Data/...` and `/.vol/...` paths no longer bypass
   the denylists. More secrets (dotenv variants, private keys, shell history,
@@ -41,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `reply_to_email` left the reply text in temp files when an attachment was refused.
 - HTML compose lost the user's clipboard when it failed, for example when macOS
   refused keystrokes. It now restores copied text and explains the permission.
+- `get_email_source` treated a numeric id as a Message-ID header and made Mail
+  check every email in the mailbox, which could block Mail for hours. Numeric
+  ids are now looked up directly; header lookups are limited to small mailboxes.
 - `start_mcp.sh` kept a broken environment after a failed install, and kept old
   dependencies after an update.
 

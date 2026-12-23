@@ -31,6 +31,9 @@ from apple_mail_mcp.core import (
 # with attachments are typically far larger and would flood the model context
 # if returned in full. Callers needing the whole payload can raise the cap or
 # read the on-disk ``.partial.emlx`` directly.
+# Largest mailbox in which a Message-ID header may be searched.
+MESSAGE_ID_SCAN_LIMIT = 500
+
 DEFAULT_MAX_BYTES = 256 * 1024
 
 
@@ -105,10 +108,9 @@ def get_email_source(
     so the consumer does not need filesystem access or knowledge of the
     Mail directory layout to recover MIME parts / hrefs / custom headers.
 
-    Identifier resolution: ``message_id`` is preferred when both are provided
-    (exact match on the RFC 822 ``Message-Id`` header via AppleScript's
-    ``message id`` property — distinct from ``id``, which is Mail.app's
-    internal numeric id). ``subject_keyword`` matches the first message in
+    Identifier resolution: ``message_id`` is preferred when both are provided.
+    Digits are Mail.app's internal numeric id and are looked up directly;
+    anything else is matched against the RFC 822 ``Message-Id`` header. ``subject_keyword`` matches the first message in
     ``mailbox`` whose subject contains the substring.
 
     Output sizing: messages can be large (a plain note is ~200 KB; with
@@ -121,7 +123,8 @@ def get_email_source(
     Args:
         account: Account name (e.g., ``"Gmail"``, ``"Work"``).
         subject_keyword: Substring to match against subject (first hit).
-        message_id: RFC 822 Message-Id for exact match (preferred when known).
+        message_id: Numeric id from search_emails (fast, preferred), or an
+            RFC 822 Message-Id, which only works in small mailboxes.
         mailbox: Mailbox name (default: ``"INBOX"``). Resolved via the
             shared ``build_mailbox_ref`` helper so non-English / Exchange
             inboxes (Posteingang, Bandeja de entrada, etc.) are found.
@@ -135,14 +138,38 @@ def get_email_source(
     if not subject_keyword and not message_id:
         return "Error: must provide subject_keyword or message_id"
 
-    if message_id:
+    message_id = message_id.strip() if message_id else None
+    size_guard = ""
+    if message_id and message_id.isascii() and message_id.isdigit():
+        match_clause = None
+    elif message_id:
         match_clause = (
             f'whose message id is "{escape_applescript(message_id)}"'
         )
+        # Mail downloads every email's header to test this, one at a time, and
+        # answers nothing else meanwhile. It cannot be cancelled.
+        size_guard = f'''
+        if (count of messages of targetMailbox) > {MESSAGE_ID_SCAN_LIMIT} then
+            return "Error: this mailbox is too large to look up a Message-ID header. Use the numeric message_id from search_emails."
+        end if'''
     else:
         match_clause = (
             f'whose subject contains "{escape_applescript(subject_keyword)}"'
         )
+
+    if match_clause is None:
+        find_script = f'''try
+            return source of («class mssg» id {message_id} of targetMailbox)
+        on error errMsg
+            return "Error: could not read message {message_id}: " & errMsg
+        end try'''
+    else:
+        find_script = f'''set matches to (messages of targetMailbox {match_clause})
+        if (count of matches) is 0 then
+            return "Error: no message found matching the given criteria"
+        end if
+
+        return source of (item 1 of matches)'''
 
     mailbox_resolution = build_mailbox_ref(mailbox, var_name="targetMailbox")
 
@@ -160,12 +187,8 @@ def get_email_source(
             return "Error: mailbox not found: " & errMsg
         end try
 
-        set matches to (messages of targetMailbox {match_clause})
-        if (count of matches) is 0 then
-            return "Error: no message found matching the given criteria"
-        end if
-
-        return source of (item 1 of matches)
+        {size_guard}
+        {find_script}
     end tell
     '''
 

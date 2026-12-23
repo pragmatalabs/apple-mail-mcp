@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from apple_mail_mcp import core, paths
-from apple_mail_mcp.tools import analytics, compose, inbox, manage
+from apple_mail_mcp.tools import analytics, compose, inbox, manage, raw_source
 
 ROOT = Path(__file__).parent.parent
 on_macos = unittest.skipUnless(sys.platform == "darwin", "requires macOS")
@@ -205,6 +205,16 @@ class SafeDefaultTests(unittest.TestCase):
         self.assertLess(script.index("\ntry\n"), script.index("make new outgoing message"))
         self.assertLess(script.index('keystroke "s"'), handler)
         self.assertIn("setString:oldClip", script[handler:script.index("end try", handler)])
+
+    def test_raw_source_never_scans_a_large_mailbox_for_an_id(self):
+        with patch.object(raw_source, "run_applescript", return_value="x") as run:
+            raw_source.get_email_source("W", message_id="227855")
+            direct = run.call_args.args[0]
+            raw_source.get_email_source("W", message_id="<a@b>")
+            header = run.call_args.args[0]
+        self.assertIn("«class mssg» id 227855", direct)
+        self.assertNotIn("whose message id", direct)
+        self.assertLess(header.index("too large"), header.index("whose message id"))
 
     def test_reply_by_message_id(self):
         done = subprocess.CompletedProcess([], 0, b"ok", b"")
