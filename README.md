@@ -131,7 +131,7 @@ claude mcp add apple-mail -- /bin/bash $(pwd)/start_mcp.sh
 
 > **This fork:** `uvx mcp-apple-mail` and the PyPI/Releases links above install the upstream project, not this hardened code. To run this fork, use the manual setup.
 
-## Tools (28)
+## Tools (36)
 
 ### Reading & Search
 | Tool | Description |
@@ -184,6 +184,33 @@ claude mcp add apple-mail -- /bin/bash $(pwd)/start_mcp.sh
 | `get_statistics` | Email analytics (volume, top senders, read ratios) |
 | `export_emails` | Export single emails or mailboxes to TXT/HTML |
 | `inbox_dashboard` | Read-only UI dashboard (requires mcp-ui-server) |
+
+### Saved Context & Analysis
+| Tool | Description |
+|------|-------------|
+| `setup_context` | Show or change saved-context settings (accounts and clouds, all off by default) |
+| `index_mail` | Save sender, subject and date of one batch of emails for analysis |
+| `sync_context` | Merge saved context with your other Macs through iCloud Drive and Google Drive |
+| `remember_fact` | Save a fact about a person, project, decision or commitment |
+| `complete_commitment` | Mark a saved commitment as done |
+| `forget_context` | Delete saved emails or facts from the context, on every Mac |
+| `search_context` | Search saved facts and indexed emails without using Mail |
+| `analyze_mail` | Volume, senders, response times, unanswered emails and open commitments |
+
+Everything is off until you turn it on. Ask for "set up mail context" (the
+`mail-context` skill), or call `setup_context`.
+
+| Place | Contents |
+|---|---|
+| `~/Library/Application Support/apple-mail-mcp/context/context.db` | Everything, including email text you chose to keep |
+| `iCloud Drive/MailContext/` | Senders, subjects, dates and facts. No email text |
+| `My Drive/MailContext/` | The same, as a second copy |
+
+Each Mac writes only its own folder under `MailContext/devices/` and merges the
+others; the newest version of a record wins. The database itself is never
+synced, because a half-synced database is corrupt. An email is matched between
+Macs by sender, time and subject. Read status is as of the last time it was
+indexed.
 
 ## Configuration
 
@@ -320,7 +347,7 @@ apple-mail-mcp/
 │   ├── .claude-plugin/
 │   │   └── plugin.json        # Plugin manifest
 │   ├── skills/                # Email Management Expert skill (also invocable as /email-management)
-│   ├── apple_mail_mcp/        # Python MCP server package (28 tools)
+│   ├── apple_mail_mcp/        # Python MCP server package (36 tools)
 │   ├── apple_mail_mcp.py      # Entry point
 │   ├── start_mcp.sh           # Startup wrapper for the .mcpb bundle and local clones (auto-creates venv)
 │   └── requirements.txt

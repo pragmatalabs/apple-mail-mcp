@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-11-02_
+_Last updated: 2026-12-22_
 
 Apple Mail MCP (`mcp-apple-mail`) is an open-source MCP server that runs
 entirely on your Mac. It has no backend, no accounts and no analytics.
@@ -16,6 +16,10 @@ entirely on your Mac. It has no backend, no accounts and no analytics.
 - **One lock file** at
   `~/Library/Application Support/apple-mail-mcp/mail_automation.lock`, used
   to keep Mail.app automation calls from overlapping. It holds no mail data.
+- **Saved context**, only for mail accounts you turn on with `setup_context`:
+  sender, subject, date, mailbox and read status, facts you ask to save, and
+  the text of emails you choose to keep. It is stored in
+  `~/Library/Application Support/apple-mail-mcp/context`, readable only by you.
 - **Optional preferences** you set in the `USER_EMAIL_PREFERENCES`
   environment variable, passed to your AI assistant with tool results.
 
@@ -26,6 +30,9 @@ entirely on your Mac. It has no backend, no accounts and no analytics.
 - Tool results are returned to the **MCP client you run** (for example
   Claude Code, Claude Desktop or Codex). That client may send them to its AI
   model provider under that provider's own privacy policy.
+- If you turn on iCloud or Google Drive for saved context, `sync_context` writes
+  email details and facts, **never email text**, to a `MailContext` folder there.
+  Apple or Google then stores them under your account. Both are off by default.
 - Email leaves your Mac only when a tool sends it on your behalf
   (`compose_email`, `reply_to_email`, `forward_email`, `manage_drafts` with
   `send`), through your own Mail.app account, to the recipients you set.
@@ -34,7 +41,8 @@ entirely on your Mac. It has no backend, no accounts and no analytics.
 
 ## Retention
 
-Nothing is kept between calls apart from the lock file, any files you
+Nothing is kept between calls apart from the lock file, saved context (until
+you remove it with `forget_context` or delete its folders), any files you
 explicitly save or export, and rich drafts: `create_rich_email_draft` leaves
 its `.eml` files in `~/Library/Caches/apple-mail-mcp/rich-drafts` (readable
 only by you) until you delete them.

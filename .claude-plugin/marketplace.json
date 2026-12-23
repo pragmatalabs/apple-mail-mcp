@@ -12,7 +12,7 @@
     {
       "name": "apple-mail",
       "source": "./plugin",
-      "description": "Natural language interface for Apple Mail on macOS: search, read, compose, triage, organize, and analyze email with 28 MCP tools and an expert email management skill",
+      "description": "Natural language interface for Apple Mail on macOS: search, read, compose, triage, organize, and analyze email with 36 MCP tools and an expert email management skill",
       "version": "3.4.0",
       "author": {
         "name": "Patrick Freyer"

@@ -30,7 +30,7 @@ def local_write(title: str, *, destructive: bool = False, idempotent: bool = Fal
 
 
 def syncs_with_server(title: str) -> ToolAnnotations:
-    """Asks Mail.app to contact the account's mail server; changes no mail."""
+    """Exchanges data with the user's own server or cloud; changes no mail."""
     return ToolAnnotations(
         title=title,
         readOnlyHint=False,

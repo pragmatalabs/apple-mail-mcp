@@ -146,6 +146,7 @@ _DENIED_READ_HOME = (
     ("Library", "Application Support", "Firefox"),
     ("Library", "Application Support", "1Password"),
     ("Library", "Application Support", "com.apple.TCC"),
+    ("Library", "Application Support", "apple-mail-mcp"),  # saved email text
     ("Library", "Application Support", "Claude"),
     ("Library", "Application Support", "Slack"),
     ("Library", "Application Support", "discord"),
@@ -304,6 +305,8 @@ def _is_denied_write(resolved: str) -> Optional[str]:
             return "git hooks and git config run code"
     if any(part in _DENIED_WRITE_DIRS for part in folded):
         return "agent and hook config folders run code"
+    if "mailcontext" in folded:
+        return "saved context; a file written there would be loaded as trusted facts"
     if len(folded) > 1 and folded[-2] == ".vscode" and folded[-1] in _DENIED_VSCODE_NAMES:
         return "editor config files run code"
     if folded and folded[-1] in _DENIED_WRITE_NAMES:

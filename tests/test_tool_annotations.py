@@ -14,6 +14,7 @@ DESTRUCTIVE_TOOLS = SENDING_TOOLS | {
     "save_email_attachment",
     "export_emails",
     "create_rich_email_draft",
+    "forget_context",
 }
 
 
@@ -40,8 +41,8 @@ class ToolAnnotationTests(unittest.TestCase):
 
     def test_only_sending_tools_reach_other_people(self):
         for name, tool in self.tools.items():
-            if name == "synchronize_account":
-                continue  # contacts the user's own mail server, sends nothing
+            if name in ("synchronize_account", "sync_context"):
+                continue  # contacts the user's own server or cloud only
             with self.subTest(tool=name):
                 self.assertEqual(tool.annotations.openWorldHint, name in SENDING_TOOLS)
 

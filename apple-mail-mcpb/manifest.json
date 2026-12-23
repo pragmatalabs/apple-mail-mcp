@@ -4,7 +4,7 @@
   "display_name": "Apple Mail MCP",
   "version": "3.4.0",
   "description": "Search, read, compose, triage, organize and analyze Apple Mail on macOS.",
-  "long_description": "Natural language interface for Apple Mail with 28 tools: email search, reading, composition, bulk operations, smart inbox analytics, folder management and safety-checked destructive operations. Runs locally and talks only to Mail.app.",
+  "long_description": "Natural language interface for Apple Mail with 36 tools: email search, reading, composition, bulk operations, smart inbox analytics, folder management and safety-checked destructive operations. Runs locally and talks only to Mail.app.",
   "author": {
     "name": "Patrick Freyer"
   },
@@ -167,6 +167,38 @@
     {
       "name": "update_email_status",
       "description": "Update email status - mark as read/unread or flag/unflag emails."
+    },
+    {
+      "name": "setup_context",
+      "description": "Show or change saved-context settings (accounts and clouds, all off by default)."
+    },
+    {
+      "name": "index_mail",
+      "description": "Save sender, subject and date of one batch of emails for analysis."
+    },
+    {
+      "name": "sync_context",
+      "description": "Merge saved context with your other Macs through iCloud Drive and Google Drive."
+    },
+    {
+      "name": "remember_fact",
+      "description": "Save a fact about a person, project, decision or commitment."
+    },
+    {
+      "name": "complete_commitment",
+      "description": "Mark a saved commitment as done."
+    },
+    {
+      "name": "forget_context",
+      "description": "Delete saved emails or facts from the context, on every Mac."
+    },
+    {
+      "name": "search_context",
+      "description": "Search saved facts and indexed emails without using Mail."
+    },
+    {
+      "name": "analyze_mail",
+      "description": "Volume, senders, response times, unanswered emails and open commitments."
     }
   ],
   "prompts": []

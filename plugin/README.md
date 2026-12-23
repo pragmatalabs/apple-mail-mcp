@@ -2,7 +2,7 @@
 
 Lets your AI assistant work with Apple Mail on your Mac: search and read
 email, triage the inbox, draft and send replies, organize mailboxes, save
-attachments and analyze mail. It includes 28 MCP tools and an Email
+attachments and analyze mail. It includes 36 MCP tools and an Email
 Management skill (also available as `/email-management`).
 
 ## Requirements
