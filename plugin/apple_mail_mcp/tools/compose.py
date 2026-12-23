@@ -460,10 +460,6 @@ def _send_html_email(
     # The user may have switched apps since the paste. Never send or save by
     # typing into another app; "open" types nothing more, so it needs no check.
     final_focus_check = "" if mode == "open" else """if not (frontmost of process "Mail") then
-        if oldClip is not missing value then
-            pb's clearContents()
-            pb's setString:oldClip forType:(current application's NSPasteboardTypeString)
-        end if
         error "Mail is not the front app, so keystrokes were withheld and nothing was delivered. A compose window may be left open in Mail."
     end if"""
 
@@ -505,6 +501,10 @@ use scripting additions
 -- once rendered, once as literal tags; the RTF conversion fixes that.
 {_html_to_pasteboard_script(html_temp_path)}
 
+-- Any failure from here on must still restore the clipboard, e.g. macOS
+-- refusing keystrokes because Accessibility access was not granted.
+try
+
 -- Step 2: Create compose window (empty body so signature doesn't interfere).
 -- Attachments are deliberately NOT added here — see Step 4b for why.
 tell application "Mail"
@@ -538,10 +538,6 @@ tell application "System Events"
     end repeat
     delay 0.5
     if not (frontmost of process "Mail") then
-        if oldClip is not missing value then
-            pb's clearContents()
-            pb's setString:oldClip forType:(current application's NSPasteboardTypeString)
-        end if
         error "Mail is not the front app, so keystrokes were withheld and nothing was delivered. A compose window may be left open in Mail."
     end if
     tell process "Mail"
@@ -572,6 +568,14 @@ tell application "System Events"
     end tell
 end tell
 
+on error errMsg number errNum
+    if oldClip is not missing value then
+        pb's clearContents()
+        pb's setString:oldClip forType:(current application's NSPasteboardTypeString)
+    end if
+    error errMsg number errNum
+end try
+
 -- Step 5: Clean up temp file
 do shell script "rm -f " & quoted form of "{escape_applescript(html_temp_path)}"
 
@@ -594,6 +598,13 @@ return "{success_text}"
             )
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
+            if "(1002)" in stderr:
+                return (
+                    "Error: macOS blocked the keystrokes that insert an HTML body, "
+                    "so nothing was sent. Allow the app running this server in "
+                    "System Settings > Privacy & Security > Accessibility, or leave "
+                    "out body_html. An empty compose window may be left open in Mail."
+                )
             return f"Error sending HTML email: {stderr}"
         output = result.stdout.decode("utf-8", errors="replace").strip()
         # Build confirmation message

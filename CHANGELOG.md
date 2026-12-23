@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `reply_to_email` left the reply text in temp files when an attachment was refused.
+- HTML compose lost the user's clipboard when it failed, for example when macOS
+  refused keystrokes. It now restores copied text and explains the permission.
 - `start_mcp.sh` kept a broken environment after a failed install, and kept old
   dependencies after an update.
 

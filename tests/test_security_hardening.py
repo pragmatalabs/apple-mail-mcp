@@ -194,6 +194,18 @@ class SafeDefaultTests(unittest.TestCase):
             first_key = min(i for i in (script.find("key code 48"), script.find('keystroke "v"')) if i > 0)
             self.assertLess(script.index(guard), first_key)
 
+    def test_html_compose_restores_clipboard_on_any_error(self):
+        done = subprocess.CompletedProcess([], 1, b"", b"not allowed to send keystrokes. (1002)")
+        with patch.object(compose.subprocess, "run", return_value=done) as run, \
+                patch.object(compose, "run_applescript", return_value=""):
+            result = compose.compose_email("W", "a@b.c", "s", "b", body_html="<p>b</p>")
+        self.assertIn("Accessibility", result)
+        script = run.call_args.kwargs["input"].decode()
+        handler = script.index("on error errMsg number errNum")
+        self.assertLess(script.index("\ntry\n"), script.index("make new outgoing message"))
+        self.assertLess(script.index('keystroke "s"'), handler)
+        self.assertIn("setString:oldClip", script[handler:script.index("end try", handler)])
+
     def test_reply_by_message_id(self):
         done = subprocess.CompletedProcess([], 0, b"ok", b"")
         with patch.object(compose.subprocess, "run", return_value=done) as run, \
